@@ -1,6 +1,6 @@
 // The page: connects the parts and draws the state.
 import { Link, SeqtrakError, TYPE_DRUM, TYPE_NAMES, readProject } from "./seqtrak.js";
-import { MANIFEST, compare, hasNotes, keyOf, missingFromMidi, readManifest, samplePlan, takes } from "./planner.js";
+import { MANIFEST, arrange, compare, hasNotes, keyOf, missingFromMidi, ranges, readManifest, samplePlan, takes } from "./planner.js";
 import { AudioIn, finish, latencySpread, recordAll, sampleAll, sessionLatency } from "./recorder.js";
 import { exportFiles } from "./export.js";
 import { zip } from "./files.js";
@@ -18,6 +18,7 @@ let earlier = null, changes = new Map(); // the export to add to, and how each p
 const excluded = new Set();
 let missingNotes = ""; // a warning that only matters with MIDI
 let scanWarnings = [], recordWarnings = [];
+let shown = null; // name of the scene whose patterns are picked out
 let busy = null; // AbortController while something runs
 let current = null; // key of the take being recorded
 const finished = new Set(); // keys recorded in this run, not cut into loops yet
@@ -116,6 +117,7 @@ const scan = () => run(async (signal) => {
     samples = new Map();
     sampling.clear();
     handPicked = null;
+    shown = null;
     excluded.clear();
     earlier = null;
     timing = [];
@@ -255,11 +257,42 @@ const downloadZip = () => run(async () => {
   saved("Downloaded. Extract the whole zip before opening the .als file, or Live will not find the audio.");
 });
 
+/** What the Arrangement will hold: each section with the keys of its patterns. */
+function song() {
+  const { sections, placements } = arrange(project, chosen(), options().layout);
+  return sections.map((section) => ({ ...section, keys: placements.filter((p) => p.start === section.start).map((p) => keyOf(p.track, p.pattern)) }));
+}
+
+/** Picks out the patterns of one section, or of none. */
+function pickOut(section) {
+  for (const clip of document.querySelectorAll(".clip")) clip.classList.toggle("other", Boolean(section) && !section.keys.includes(clip.dataset.key));
+}
+
+function drawSong() {
+  const sections = project ? song() : [], scenes = sections[0]?.name.startsWith("Scene");
+  const current = () => sections.find((section) => section.name === shown);
+  $("song").hidden = !sections.length;
+  $("scenes").replaceChildren(...sections.map((section) => {
+    const button = element("button", {
+      type: "button", title: "Show its patterns", onmouseenter: () => pickOut(section), onmouseleave: () => pickOut(current()),
+      onclick: () => { shown = shown === section.name ? null : section.name; draw(); },
+    }, section.name, element("small", { textContent: plural(+(section.beats / 4).toFixed(2), "bar") }));
+    button.dataset.key = `song${section.name}`;
+    button.setAttribute("aria-pressed", shown === section.name);
+    return button;
+  }));
+  const unused = scenes ? chosen().filter((take) => !sections.some((section) => section.keys.includes(take.key))).length : 0;
+  $("songText").textContent = scenes
+    ? `The scenes of your song, in order.${unused ? ` ${plural(unused, "pattern")} not in any scene will be in Session View only.` : ""}`
+    : options().layout === "scenes" ? "No scene plays a pattern you chose, so the patterns are placed in order." : "The patterns, placed in order. Session View has them all as clips.";
+  pickOut(current());
+}
+
 function drawGrid() {
   $("grid").hidden = !project;
   $("empty").hidden = Boolean(project);
   if (!project) return;
-  const focused = document.activeElement?.dataset?.key;
+  const sections = song().filter((section) => section.name.startsWith("Scene"));
   const count = Math.max(...project.tracks.map((track) => track.patterns.length));
   $("grid").tHead.replaceChildren(element("tr", {}, element("th", { textContent: "Track" }),
     ...Array.from({ length: count }, (_, n) => element("th", { textContent: `Pattern ${n + 1}` })), element("th", { className: "sampler", textContent: "Sampler" })));
@@ -278,9 +311,11 @@ function drawGrid() {
       });
       const change = changes.get(key);
       button.append(`${pattern.steps} steps`);
+      const inScenes = ranges(sections.filter((section) => section.keys.includes(key)).map((section) => +section.name.slice(6)));
+      if (inScenes) button.append(element("small", { textContent: `S ${inScenes}`, title: `In scene ${inScenes}` }));
       if (change) button.append(element("b", { textContent: { new: "New", changed: "Changed", same: "In Set" }[change] }));
       button.dataset.key = key;
-      button.setAttribute("aria-label", `${track.name} pattern ${pattern.index + 1}, ${pattern.steps} steps${has ? ", recorded" : ""}${change ? `, ${change === "same" ? "already exported" : change}` : ""}`);
+      button.setAttribute("aria-label", `${track.name} pattern ${pattern.index + 1}, ${pattern.steps} steps${has ? ", recorded" : ""}${inScenes ? `, in scene ${inScenes}` : ""}${change ? `, ${change === "same" ? "already exported" : change}` : ""}`);
       button.setAttribute("aria-pressed", on);
       return element("td", {}, button);
     }));
@@ -298,11 +333,13 @@ function drawGrid() {
     row.append(cell);
     return row;
   }));
-  if (focused) document.querySelector(`[data-key="${focused}"]`)?.focus();
 }
 
 function draw() {
+  const focused = document.activeElement?.dataset?.key;
   drawGrid();
+  drawSong();
+  if (focused) document.querySelector(`[data-key="${focused}"]`)?.focus();
   const all = chosen(), left = missing(), idle = !busy;
   $("tempo").textContent = project ? `${project.tempo} BPM` : "–";
   $("scale").hidden = !project?.scale;
@@ -369,7 +406,7 @@ $("aboutOpen").onclick = () => $("about").showModal();
 $("about").onclick = ({ target }) => { if (target === $("about")) $("about").close(); }; // a click beside it
 $("recording").onchange = changeWhat;
 $("options").onsubmit = $("recording").onsubmit = $("sampling").onsubmit = (event) => event.preventDefault();
-$("sampling").onchange = draw;
+$("sampling").onchange = $("options").onchange = draw;
 $("earlier").onclick = () => $("earlierFile").click();
 $("earlierFile").onchange = ({ target }) => { if (target.files[0]) addTo(target.files[0]); target.value = ""; };
 addEventListener("beforeunload", (event) => { if (unsaved || setupToRestore) event.preventDefault(); });

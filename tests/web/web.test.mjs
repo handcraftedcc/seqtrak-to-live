@@ -5,7 +5,7 @@ import { gunzipSync } from "node:zlib";
 import { FakeSeqtrak, demoProject } from "./fake-seqtrak.js";
 import { Link, readProject } from "../../docs/seqtrak.js";
 import { scaleOf } from "../../docs/notes.js";
-import { MANIFEST, arrange, compare, keyZones, midiNotes, readManifest, samplePlan, takes } from "../../docs/planner.js";
+import { MANIFEST, arrange, compare, keyZones, midiNotes, ranges, readManifest, samplePlan, takes } from "../../docs/planner.js";
 import { AudioIn, finish, latencySpread, recordAll, sampleAll, sessionLatency, trimSamples } from "../../docs/recorder.js";
 import { comesBack, cutLoop, firstOnset, fitStart, hasDropout } from "../../docs/align.js";
 import { exportFiles, safeName } from "../../docs/export.js";
@@ -300,6 +300,10 @@ it("notices a computer sound after a sample has faded", () => {
   assert.ok(comesBack(make([0, 0.6, 0.04], [1.4, 1.8, 0.1]), RATE, RATE / 2));
   assert.ok(!comesBack(make([0, 0.6, 0.04]), RATE, RATE / 2));
   assert.ok(!comesBack(make([0, 0.6, 0.04], [0.9, 1, 0.012]), RATE, RATE / 2), "echoes are fine");
+});
+
+it("shortens lists of scenes", () => {
+  assert.deepEqual([[], [4], [1, 2], [1, 2, 3, 5], [2, 4, 5, 6, 16]].map(ranges), ["", "4", "1, 2", "1–3, 5", "2, 4–6, 16"]);
 });
 
 it("carries the key and scale over", async () => {

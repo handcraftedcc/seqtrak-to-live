@@ -88,6 +88,15 @@ export function arrange(project, chosen, layout) {
   return { sections, placements };
 }
 
+/** Numbers as short text: [1, 2, 3, 5] is "1–3, 5". */
+export function ranges(numbers) {
+  const runs = [];
+  for (const n of numbers) {
+    if (runs.length && n === runs.at(-1)[1] + 1) runs.at(-1)[1] = n; else runs.push([n, n]);
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}${b > a + 1 ? "–" : ", "}${b}`)).join(", ");
+}
+
 /** Notes in beats, all inside the loop, with no overlaps on the same key. */
 export function midiNotes(pattern) {
   const length = beatsOf(pattern), byPitch = new Map();

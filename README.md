@@ -81,6 +81,8 @@ contain them. Without any audio, there are only MIDI tracks and no groups.
 - The project's key and scale are set in Live too, for the Set and its MIDI clips. They never change notes.
   Live has no custom scales, so if a project's scale was edited into one it does not know, scales stay off.
 - Patterns 4 to 6 are read only if the project is in 6-pattern mode.
+- The page lists the scenes under the patterns, and marks each pattern with the scenes that play it.
+  Click a scene to see its patterns. Session View has one row per pattern number, not per scene.
 - In the Arrangement, each scene plays once and lasts as long as its longest pattern. Scene lengths
   and repeats set on the SEQTRAK are not read.
 - Tracks muted on the SEQTRAK are recorded too, and arrive muted in Live.

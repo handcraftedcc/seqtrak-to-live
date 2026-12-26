@@ -57,6 +57,15 @@ td.sampler, th.sampler { width: 84px; min-width: 84px; }
 .sample[aria-pressed=true] { background: var(--cyan); color: #111; }
 .none { display: block; width: 7px; height: 7px; margin-left: 10px; background: #484848; }
 
+#song { padding: 12px 10px; }
+#scenes { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 7px; }
+#scenes button { min-width: 78px; padding: 5px 9px; text-align: left; line-height: 1.25; }
+#scenes small { display: block; font-size: 11px; opacity: .75; }
+#scenes button[aria-pressed=true] { background: var(--orange); color: #111; }
+.clip small { margin-left: auto; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip small + b { margin-left: 0; }
+.clip.other { opacity: .25; }
+
 .field { display: block; border: 0; padding: 0; margin-bottom: 10px; }
 .field > span:first-child, legend { display: block; color: var(--dim); margin-bottom: 3px; padding: 0; }
 select { width: 100%; font: inherit; color: var(--text); background: var(--well); border: 0; border-radius: 2px; padding: 5px 6px; }
