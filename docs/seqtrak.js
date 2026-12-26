@@ -2,6 +2,8 @@
 // Protocol facts come from https://github.com/jaeggerr/seqtrak-docs (MIT).
 // An address is [high, mid, low]. Tracks and patterns are 0-based here.
 
+import { scaleOf } from "./notes.js";
+
 export const TRACK_NAMES = [
   "KICK", "SNARE", "CLAP", "HAT 1", "HAT 2", "PERC 1", "PERC 2",
   "SYNTH 1", "SYNTH 2", "DX", "SAMPLER",
@@ -19,6 +21,8 @@ const PROJECT_NUMBER = [0x01, 0x10, 0x15], PROJECT_NAME = [0x01, 0x10, 0x16];
 const GENERAL_MODE = [0x01, 0x10, 0x17]; // 0 normally, 2 in Song mode
 const SEQUENCER_STATUS = [0x01, 0x10, 0x20]; // 1 while playing
 const TEMPO = [0x30, 0x40, 0x76], SWING = [0x30, 0x40, 0x7c]; // swing is centred on 128
+const SCALE = [0x30, 0x40, 0x7e], KEY = [0x30, 0x40, 0x7f]; // one of eight scales; the key is C at 64
+const scaleNote = (scale, pad) => [0x30, 0x4d, (scale << 4) | pad];
 const PATTERN_SELECT_MODE = [0x30, 0x40, 0x79]; // 1 unlocks patterns 4-6
 
 const trackType = (t) => [0x01, 0x10 | t, 0x3c];
@@ -52,7 +56,8 @@ function packedText(data) {
     }
   }
   const end = out.indexOf(0);
-  return new TextDecoder().decode(new Uint8Array(end < 0 ? out : out.slice(0, end))).trim();
+  return new TextDecoder().decode(new Uint8Array(end < 0 ? out : out.slice(0, end)))
+    .replace(/[\x00-\x1f\x7f]/g, "").trim(); // a Live Set cannot hold control characters
 }
 
 /** A problem worth showing to the user as is. */
@@ -216,11 +221,13 @@ export async function readProject(link, progress = () => {}, signal) {
   const number = await link.need(PROJECT_NUMBER, "the project number");
   const tempo = await link.need(TEMPO, "the tempo");
   const mode = await link.need(PATTERN_SELECT_MODE, "the pattern mode");
-  const [name, swing] = await link.ask([PROJECT_NAME, SWING]);
+  const [name, swing, scale, key] = await link.ask([PROJECT_NAME, SWING, SCALE, KEY]);
+  const pads = scale ? await link.ask(Array.from({ length: 7 }, (_, pad) => scaleNote(scale[0], pad))) : [null];
   const reachable = mode[0] === 1 ? PATTERNS : 3;
   const project = {
     number: number[0], name: packedText(name ?? []), tempo: int7(tempo),
-    swing: swing ? int7(swing) - 128 : 0, tracks: [], scenes: [], warnings: [],
+    swing: swing ? int7(swing) - 128 : 0, scale: key && pads.every(Boolean) ? scaleOf(key[0] - 64, pads.map(([note]) => note)) : null,
+    tracks: [], scenes: [], warnings: [],
   };
 
   (await link.ask(Array.from({ length: SCENES }, (_, n) => scene(n)))).forEach((data, n) => {
@@ -238,7 +245,8 @@ export async function readProject(link, progress = () => {}, signal) {
     }
     project.tracks.push({
       index: t, name: TRACK_NAMES[t], type: type[0], sound: packedText(sound ?? []), volume: volume[0], ...setup[t],
-      oneShot: trigger ? trigger[0] === 0 : [TYPE_DRUM, TYPE_DRUMKIT].includes(type[0]), arpeggiator: false,
+      // A kit does not say so here, but on a real unit its sounds ignored the note length.
+      oneShot: type[0] === TYPE_DRUMKIT || (trigger ? trigger[0] === 0 : type[0] === TYPE_DRUM), arpeggiator: false,
       patterns: steps.map((data, n) => ({
         index: n, steps: Math.min(128, Math.max(1, int7(data))), notes: [],
         otherEvents: 0, retriggers: 0, conditions: 0, unread: 0,

@@ -1,6 +1,6 @@
 // Records patterns one at a time from the SEQTRAK's USB audio.
 import { NOT_RESTORED, SeqtrakError, START, STOP, TRACK_NAMES, TYPE_DRUM, TYPE_DRUMKIT, sleep, stopIfCancelled } from "./seqtrak.js";
-import { noteName } from "./planner.js";
+import { noteName } from "./notes.js";
 import { comesBack, cutLoop, firstOnset, fitStart, hasDropout, median, peak } from "./align.js";
 
 const SILENCE = 0.0005; // about -66 dB
@@ -285,19 +285,25 @@ async function end(link, setup, onSetup, warnings, progress) {
 }
 
 const TAIL = 6; // most seconds kept after a note is released
+const LONGEST = 30; // most seconds to wait for a held sound to fade; one that loops never does
 
-/** Plays one note and records it until it has faded. */
+/** Plays one note and records it until it has faded. Without a `hold` in seconds, it is held until then too. */
 async function sampleOnce(link, input, track, pitch, velocity, hold, signal) {
   const { rate } = input;
-  if (!(hold > 0)) throw new Error("A sampled note needs a length");
+  if (hold !== null && !(hold > 0)) throw new Error("A sampled note needs a length");
   await ringOut(input, signal);
-  let on = 0, off = 0, quiet = 0, sentAt = 0, blocks;
+  let on = 0, off = 0, quiet = 0, sentAt = 0, endless = false, blocks;
   try {
     // Timed by the audio itself, which keeps running in a background tab.
     blocks = await input.collect((seconds, block) => {
       if (!on) { if (seconds >= 0.15) { on = seconds; sentAt = performance.now(); link.noteOn(track, pitch, velocity); } return false; }
-      if (!off) { if (seconds >= on + hold) { off = seconds; link.noteOff(); } return false; }
       quiet = peak(block.channels) < SILENCE ? quiet + block.channels[0].length / rate : 0;
+      if (!off) {
+        endless = hold === null && seconds > on + LONGEST;
+        // A second of silence, as a sound may have short pauses in it.
+        if (hold === null ? endless || quiet > 1 : seconds >= on + hold) { off = seconds; quiet = 0; link.noteOff(); }
+        return false;
+      }
       return seconds > off + 0.15 && (quiet > 0.25 || seconds > off + TAIL);
     }, signal);
   } finally { link.noteOff(); }
@@ -305,7 +311,7 @@ async function sampleOnce(link, input, track, pitch, velocity, hold, signal) {
   // Look from a little before, as the clocks may differ by some milliseconds. It is quiet there.
   const sent = Math.round(((sentAt - zero) / 1000 - 0.01) * rate), onset = firstOnset(channels, rate, sent);
   return {
-    pitch, velocity, rate, sent, raw: channels, peak: peak(channels, sent), dropped: gap || hasDropout(channels, rate),
+    pitch, velocity, rate, sent, raw: channels, endless, peak: peak(channels, sent), dropped: gap || hasDropout(channels, rate),
     latency: onset === null ? null : (onset - sent) / rate,
     stray: comesBack(channels, rate, Math.round(off * rate)),
   };
@@ -351,6 +357,7 @@ export async function sampleAll(link, input, project, plans, { progress = () => 
           sample = await sampleOnce(link, input, plan.track, pitch, plan.velocity, plan.hold, signal);
           if (!sample.dropped && !(sample.stray && n < 1)) break; // a stray sound that repeats belongs to the instrument
         }
+        if (sample.endless) warnings.push(`${name} ${noteName(pitch)} was still sounding after ${LONGEST} seconds, so its sample ends there. It may be set to loop.`);
         if (sample.stray) warnings.push(`${name} ${noteName(pitch)} has a second sound after it fades. If that is not part of the instrument, mute your computer's sounds and record again.`);
         if (sample.dropped) warnings.push(`${name} ${noteName(pitch)} may have a gap in its sample.`);
         if (sample.peak > 0.999) warnings.push(`${name} ${noteName(pitch)} is distorted. Lower the USB output level on the SEQTRAK.`);

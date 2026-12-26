@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { FakeSeqtrak, demoProject } from "./fake-seqtrak.js";
 import { Link, readProject } from "../../docs/seqtrak.js";
+import { scaleOf } from "../../docs/notes.js";
 import { MANIFEST, arrange, compare, keyZones, midiNotes, readManifest, samplePlan, takes } from "../../docs/planner.js";
 import { AudioIn, finish, latencySpread, recordAll, sampleAll, sessionLatency, trimSamples } from "../../docs/recorder.js";
 import { comesBack, cutLoop, firstOnset, fitStart, hasDropout } from "../../docs/align.js";
@@ -229,7 +230,7 @@ it("goes by a track's type: drum tracks can hold synths and kits", async () => {
   assert.equal(sessionLatency([known(1, 0.03), known(2, 0.01)]).seconds, 0.03);
   const options = { range: "1", every: "3", hold: "auto" };
   assert.equal(samplePlan(synth, 240, options).pitches.length, 11); // 36 to 64, plus 52
-  assert.deepEqual(samplePlan(kit, 240, options).pitches, [60, 62], "each key of a kit is its own sound");
+  assert.deepEqual(samplePlan(kit, 240, options).pitches, [60, 61, 62, 63, 64, 65, 66], "the full kit");
   assert.deepEqual(keyZones(kit, [60, 62]), [[60, 60], [62, 62]]);
   assert.deepEqual(keyZones(synth, [48, 51, 60]), [[0, 49], [50, 55], [56, 127]]);
 });
@@ -250,6 +251,21 @@ it("samples an instrument and puts the unit back", async () => {
     assert.ok(at >= 0 && at < 300, `starts with the sound, not at ${at}`);
   }
   assert.ok(unit.muted.every((muted) => !muted));
+});
+
+it("holds the keys of a kit until each sound has faded", async () => {
+  const { unit, link } = connected({ tempo: 240 });
+  unit.types[10] = 5;
+  unit.notes["10,0"] = [[0, 62, 90, 120]];
+  const project = await readProject(link), input = FakeAudio.make(unit);
+  const plan = samplePlan(project.tracks[10], 240, { range: "played", every: "3", hold: "1" });
+  assert.deepEqual([plan.pitches.length, plan.hold], [7, null]);
+  const before = unit.hits.length;
+  const { sampled, warnings } = await sampleAll(link, input, project, [{ ...plan, pitches: [60, 61] }]);
+  input.close();
+  assert.deepEqual(warnings, []);
+  assert.equal(sampled.get(10).length, 2);
+  for (const hit of unit.hits.slice(before)) assert.ok(!hit.held && hit.off - hit.time > 1000 && hit.off - hit.time < 1600, `${hit.off - hit.time} ms`);
 });
 
 it("cancelling while sampling lets go of the note", async () => {
@@ -284,6 +300,76 @@ it("notices a computer sound after a sample has faded", () => {
   assert.ok(comesBack(make([0, 0.6, 0.04], [1.4, 1.8, 0.1]), RATE, RATE / 2));
   assert.ok(!comesBack(make([0, 0.6, 0.04]), RATE, RATE / 2));
   assert.ok(!comesBack(make([0, 0.6, 0.04], [0.9, 1, 0.012]), RATE, RATE / 2), "echoes are fine");
+});
+
+it("carries the key and scale over", async () => {
+  // The eight scales of a new project, read from a real unit.
+  const names = [[0, 2, 3, 5, 7, 8, 10], [0, 2, 4, 5, 7, 9, 11], [0, 3, 5, 7, 10, 12, 15], [0, 2, 4, 7, 9, 12, 14],
+    [0, 2, 4, 6, 7, 9, 11], [0, 2, 3, 5, 7, 9, 10], [0, 2, 4, 5, 7, 9, 10], [0, 1, 3, 5, 7, 8, 10]].map((pads) => scaleOf(0, pads.map((n) => n + 60)).name);
+  assert.deepEqual(names, ["C Minor", "C Major", "C Minor Pentatonic", "C Major Pentatonic", "C Lydian", "C Dorian", "C Mixolydian", "C Phrygian"]);
+  assert.deepEqual(scaleOf(3, [69, 71, 72, 74, 76, 77, 79]), { root: 0, live: 1, name: "C Minor" }, "the first key and the shift both count");
+
+  const { unit, link } = connected();
+  unit.notes["7,0"] = [[0, 60, 90, 120]];
+  unit.key = 66;
+  const set = async () => {
+    const project = await readProject(link);
+    const files = await exportFiles(project, new Map(), { name: "K", excluded: new Set(), layout: "patterns", view: "session", allTracks: false });
+    const xml = gunzipSync(files.find((file) => file.path.endsWith(".als")).data).toString();
+    const found = (pattern) => [...new Set([...xml.matchAll(pattern)].map((m) => m.slice(1).join()))];
+    return { name: project.scale.name, pitch: +xml.match(/<MidiKey Value="(\d+)"/)[1], scales: found(/<ScaleInformation>\s*<Root Value="(\d+)" \/>\s*<Name Value="(\d+)"/g), on: found(/<(?:Is)?InKey Value="(\w+)"/g) };
+  };
+  assert.deepEqual(await set(), { name: "D Minor", pitch: 60, scales: ["2,1"], on: ["true"] }, "the notes stay as recorded");
+  unit.pads = [60, 61, 62, 63, 64, 65, 66];
+  assert.deepEqual(await set(), { name: "D custom scale", pitch: 60, scales: ["2,0"], on: ["false"] });
+});
+
+it("samples tracks that have no patterns", async () => {
+  const { unit, link } = connected();
+  unit.notes = {};
+  unit.types[5] = 3;
+  const project = await readProject(link), options = { range: "played", every: "12", hold: "auto" };
+  const plan = (t) => { const { pitches, hold } = samplePlan(project.tracks[t], 120, options); return [pitches, hold]; };
+  assert.deepEqual(plan(7), [[24, 36, 48, 60, 72, 84, 96, 108], 2], "a synth over its full range");
+  assert.deepEqual(plan(0), [[60], 0.1], "a drum has one sound");
+  assert.deepEqual([plan(5), plan(10)], [[[60, 61, 62, 63, 64, 65, 66], null], [[60, 61, 62, 63, 64, 65, 66], null]], "all of a kit");
+
+  const channels = [new Float32Array(900), new Float32Array(900)], note = (pitch) => ({ pitch, velocity: 100, rate: RATE, channels });
+  const sampled = new Map([[5, [note(60), note(61)]], [7, [note(48)]]]), settings = { name: "I", excluded: new Set(), layout: "scenes", view: "session", sampled };
+  const set = async (audio, allTracks) => gunzipSync((await exportFiles(project, audio, { ...settings, allTracks })).find((file) => file.path.endsWith(".als")).data).toString();
+  const count = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag} `, "g"))].length;
+  const xml = await set(new Map(), false);
+  assert.deepEqual(["MidiTrack", "AudioTrack", "GroupTrack", "MidiClip", "DrumCell", "OriginalSimpler", "Scene"].map((tag) => count(xml, tag)), [2, 0, 0, 1, 2, 1, 1], "the one clip is the groove that every Set has");
+  const all = await set(new Map([["0,0", note(60)]]), true);
+  assert.deepEqual(["MidiTrack", "AudioTrack", "GroupTrack"].map((tag) => count(all, tag)), [11, 9, 9], "no empty audio track beside them");
+});
+
+it("turns kits into Drum Racks", async () => {
+  const { unit, link } = connected();
+  unit.types[2] = 3;
+  unit.notes["2,0"] = [[0, 60, 90, 120], [240, 64, 90, 120]];
+  const project = await readProject(link), channels = [new Float32Array(900), new Float32Array(900)];
+  assert.ok(project.tracks[2].oneShot);
+  unit.types[2] = 3;
+  const notes = (...pitches) => pitches.map((pitch) => ({ pitch, velocity: 100, rate: RATE, channels }));
+  const settings = { name: "K", excluded: new Set(), layout: "patterns", view: "session", allTracks: false };
+  const files = await exportFiles(project, new Map(), { ...settings, sampled: new Map([[2, notes(60, 62, 64)], [7, notes(48)]]) });
+  const xml = gunzipSync(files.find((file) => file.path.endsWith(".als")).data).toString();
+  assert.ok(!xml.includes("{{") && !xml.includes("undefined") && !xml.includes("NaN"));
+  assert.equal([...xml.matchAll(/<DrumGroupDevice /g)].length, 1, "only the kit");
+  assert.deepEqual([...xml.matchAll(/<ReceivingNote Value="(\d+)"/g)].map((m) => 128 - m[1]), [60, 62, 64]);
+  assert.equal([...xml.matchAll(/<OriginalSimpler /g)].length, 1, "for the synth");
+  assert.equal([...xml.matchAll(/<DrumCell /g)].length, 3, "one for each pad");
+  assert.equal([...xml.matchAll(/<Voice_Envelope_Mode><LomId Value="0" \/><Manual Value="0"/g)].length, 3);
+  assert.match(xml, /<UserName Value="Key 3"/);
+  assert.deepEqual([...xml.matchAll(/<RootKey Value="(\d+)"/g)].map((m) => +m[1]), [48]);
+  const ids = [...xml.matchAll(/<(?:Pointee|[\w.]*Target(?:s?\.\d+)?) Id="(\d+)"/g)].map((m) => +m[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  const open = [];
+  for (const [, close, tag, , self] of xml.matchAll(/<(\/?)([\w.]+)((?:\s[\w.]+="[^"]*")*)\s*(\/?)>/g)) {
+    if (close) assert.equal(open.pop(), tag); else if (!self) open.push(tag);
+  }
+  assert.equal(open.length, 0);
 });
 
 it("exports audio without any MIDI", async () => {

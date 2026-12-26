@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- The browser itself blocks everything but this page's own files, so it cannot send anything. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="Record a Yamaha SEQTRAK project pattern by pattern and export it as an Ableton Live Set.">
@@ -14,6 +16,7 @@
   <h1>SEQTRAK to Live</h1>
   <div class="readouts">
     <span class="readout" id="tempo" title="Project tempo">–</span>
+    <span class="readout" id="scale" title="Key and scale of the Synth keys" hidden></span>
     <span class="readout" id="projectName" title="Project">No project</span>
   </div>
   <span class="grow"></span>
@@ -125,7 +128,7 @@
     <h3>What to record</h3>
     <p><b>Audio loops and MIDI</b> records every pattern, with its effects, arpeggiator and swing, and adds the notes as MIDI clips. The MIDI tracks start muted. Switch on <b>Sampler</b> for a track to make its MIDI playable in Live.</p>
     <p><b>Audio loops only</b> leaves out the MIDI tracks and files.</p>
-    <p><b>MIDI with sampled instruments</b> skips the loops. It records single notes of each track and maps them in a Simpler, so the MIDI clips play in Live and you can change the notes. It has one velocity layer, held notes do not loop, and knob movements are not included.</p>
+    <p><b>MIDI with sampled instruments</b> skips the loops. It records single notes of each track and maps them in a Simpler, so the MIDI clips play in Live and you can change the notes. A DrumKit or the SAMPLER track becomes a Drum Rack instead, with all seven sounds on their own pads. A track without patterns can be sampled too, over its whole range. It has one velocity layer, held notes do not loop, and knob movements are not included.</p>
 
     <h3>How it works</h3>
     <p>The SEQTRAK sends one stereo mix over USB, so tracks are recorded one at a time with the others muted. Each pattern plays twice and the second pass is kept, so echoes and reverb carry over the loop point. Mutes and pattern selections are put back afterwards. Your notes and sounds are never changed.</p>
@@ -138,7 +141,7 @@
     <details><summary>Clips sound slightly early or late</summary><p>Close other programs and record again. If you <a href="https://github.com/handcraftedcc/seqtrak-to-live/issues" target="_blank" rel="noopener">report it</a>, attach the file SEQTRAK to Live.json from your export: it holds the timing details, along with your project's notes and sound names.</p></details>
     <details><summary>Live cannot find the audio</summary><p>If you downloaded the zip, extract all of it before opening the .als file. Keep the .als file in its folder.</p></details>
     <details><summary>A MIDI track makes no sound in Live</summary><p>It is muted if the track also has audio, so that you do not hear it twice. Without a sampled instrument it plays the SEQTRAK itself: switch on Track for the SEQTRAK's output in Live's Link, Tempo &amp; MIDI settings.</p></details>
-    <details><summary>Instrument notes end too soon</summary><p>Raise Release in Simpler to hear more of the tail. For long held notes, choose a longer Hold each note and record again.</p></details>
+    <details><summary>Instrument notes end too soon</summary><p>Raise Release in Simpler, or Decay in a Drum Rack pad, to hear more of the tail. For long held notes, choose a longer Hold each note and record again. Kits ignore that setting: each sound is held until it fades, for up to 30 seconds.</p></details>
     <details><summary>Sampler is greyed out</summary><p>That track's arpeggiator is on. Switch it off on the SEQTRAK, then scan again.</p></details>
     <details><summary>I changed the project since my last export</summary><p>Scan again, then choose the last export's SEQTRAK to Live.json under Add to an earlier export. Only new and changed patterns are recorded, into a second Set.</p></details>
 

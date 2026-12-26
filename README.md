@@ -7,7 +7,8 @@ programs can use them too.
 
 **Open it: <https://handcraftedcc.github.io/seqtrak-to-live/>**
 
-There is nothing to install, and nothing leaves your computer.
+There is nothing to install, and nothing leaves your computer: the page tells the browser to block
+every connection except its own files.
 
 Needs Chrome or Edge on a computer, a SEQTRAK with OS 2.00, and Live 12.4 or later to open the Set.
 See [Status](#status) for what has been tested.
@@ -41,10 +42,17 @@ The **About** button on the page has this and troubleshooting tips.
 
 Switch on **Sampler** for a track, and **Record audio** also records its sound note by note. The
 track's MIDI then plays a Simpler with those samples instead of the SEQTRAK. Choose how far around the
-played notes to go, how many semitones lie between samples, and how long to hold each note. Every key
-of a DrumKit or the SAMPLER track is its own sound, so there only the played keys are sampled. Effects
+played notes to go, how many semitones lie between samples, and how long to hold each note. Effects
 are part of the samples, held notes do not loop, and there is one velocity layer. A track with its
 arpeggiator on cannot be sampled.
+
+A track without patterns can be sampled as well: over the full range for a synth, or its one sound for a
+drum. It arrives as a MIDI track with the instrument and no clips.
+
+A DrumKit or the SAMPLER track becomes a Drum Rack instead: all seven sounds, played or not, each on its
+own pad with a Drum Sampler. Each is held until it has faded, for up to 30 seconds, so long samples are
+kept whole. Empty slots are left out. DrumKit pads play to the end; SAMPLER pads stop with the note, as
+they do on the SEQTRAK. Drum Sampler needs Live 12.1 or later.
 
 ### Add to an earlier export
 
@@ -70,6 +78,8 @@ contain them. Without any audio, there are only MIDI tracks and no groups.
 - If Live is open, stop it first. With Sync on for the SEQTRAK, Live can start it or change its tempo.
 - Audio includes the SEQTRAK's effects, arpeggiator and swing. MIDI clips hold the notes as stored,
   without step retriggers, step conditions or recorded knob movements. You are told if that matters.
+- The project's key and scale are set in Live too, for the Set and its MIDI clips. They never change notes.
+  Live has no custom scales, so if a project's scale was edited into one it does not know, scales stay off.
 - Patterns 4 to 6 are read only if the project is in 6-pattern mode.
 - In the Arrangement, each scene plays once and lasts as long as its longest pattern. Scene lengths
   and repeats set on the SEQTRAK are not read.
@@ -98,23 +108,29 @@ file directly does not work, because browsers only allow MIDI and audio on web a
 - Checked in Live 12.4.17 on Windows: a real 15-pattern project exported with test tones as its audio.
   It opens with its samples, Arrangement and scene markers, and Live re-saves it without dropping
   anything. In a smaller test Set, loops sat on the grid and MIDI tracks were routed to the SEQTRAK.
-- Checked on a real SEQTRAK: the protocol, muting, starting, and note timing, using the Python tools.
-- Not tried on a real unit: macOS, drum tracks switched to Synth or DrumKit, patterns 4 to 6, sampler
+- Checked on a real SEQTRAK: the protocol, muting, starting, and note timing.
+- Checked with a real DrumKit and SAMPLER track: their keys are notes 60 to 66,
+  and the fading rule kept all 14 sounds whole. In Live, a Drum Rack export of test tones played the right
+  pitches and lengths, within 0.1 dB of the samples. A kit was also sampled from the page.
+- The key and scale were read from a real SEQTRAK, and Live shows the ones a Set was given.
+- Recordings are 44.1 kHz, 24-bit stereo, as the SEQTRAK sends them. Real recordings use all 24 bits.
+- Sampling a track without patterns is tested with a simulated SEQTRAK, and its Set opens in Live.
+- Not tried on a real unit: macOS, drum tracks switched to Synth, patterns 4 to 6, sampler
   patterns, and dragging additions into a Set.
 
 ## Development
 
 - `node --test tests/web/web.test.mjs` tests the web app. One test also uses Python.
-- `docs/seqtrak.js` reads the unit, `recorder.js` and `align.js` record, `planner.js` arranges,
+- `docs/seqtrak.js` and `notes.js` read the unit, `recorder.js` and `align.js` record, `planner.js` arranges,
   `export.js`, `liveset.js` and `files.js` write the files, and `app.js` is the page.
 - `docs/template.js` holds the parts of a Live Set. `tools/build_template.py` rebuilds it for a newer
   Live format, which Ableton does not document.
-- `python tools/scan.py --notes` prints a connected SEQTRAK's project (Windows).
-
-### The earlier Remote Script
-
-`SeqtrakImporter/`, `install.ps1` and `SEQTRAK Importer.url` are a first version that runs inside Live
-and adds to the open Set. It needs several Live settings, its audio recording was never tried in real
-Live, and the web page replaces it. Its tests run with `python -m unittest discover -s tests`.
 
 The protocol comes from [jaeggerr/seqtrak-docs](https://github.com/jaeggerr/seqtrak-docs) (MIT).
+
+## License
+
+[MIT with the Commons Clause](LICENSE). You can use, change and share this freely, but not sell it or a
+product that is mostly this. The music you make with it is yours, to sell too.
+
+This project is not affiliated with Yamaha or Ableton.

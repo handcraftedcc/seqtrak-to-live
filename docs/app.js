@@ -1,6 +1,6 @@
 // The page: connects the parts and draws the state.
 import { Link, SeqtrakError, TYPE_DRUM, TYPE_NAMES, readProject } from "./seqtrak.js";
-import { MANIFEST, compare, keyOf, missingFromMidi, readManifest, samplePlan, takes } from "./planner.js";
+import { MANIFEST, compare, hasNotes, keyOf, missingFromMidi, readManifest, samplePlan, takes } from "./planner.js";
 import { AudioIn, finish, latencySpread, recordAll, sampleAll, sessionLatency } from "./recorder.js";
 import { exportFiles } from "./export.js";
 import { zip } from "./files.js";
@@ -32,8 +32,8 @@ const missing = () => (loops() ? chosen() : []).filter((take) => !audio.has(take
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Not FormData, which leaves out fields while they are disabled.
 const sampleOptions = () => Object.fromEntries(["range", "every", "hold"].map((name) => [name, $("sampling").elements[name].value]));
-/** Plans for the chosen instruments that still take part in the export. */
-const plans = () => (project && what() !== "audio" ? [...sampling].sort((a, b) => a - b).filter((t) => chosen().some((take) => take.track === t))
+/** Plans for the chosen instruments, unless all patterns of the track are left out. */
+const plans = () => (project && what() !== "audio" ? [...sampling].sort((a, b) => a - b).filter((t) => !hasNotes(project.tracks[t]) || chosen().some((take) => take.track === t))
   .map((t) => samplePlan(project.tracks[t], project.tempo, sampleOptions())) : []);
 const unsampled = () => plans().filter((plan) => !same(samples.get(plan.track)?.plan, plan));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -180,7 +180,7 @@ const build = () => exportFiles(project, loops() ? audio : new Map(), {
 function sampleEverything() {
   if (!project) return;
   handPicked = [...sampling];
-  for (const track of project.tracks) if (!track.arpeggiator && track.patterns.some((pattern) => pattern.notes.length)) sampling.add(track.index);
+  for (const track of project.tracks) if (!track.arpeggiator && hasNotes(track)) sampling.add(track.index);
 }
 
 function changeWhat() {
@@ -285,18 +285,16 @@ function drawGrid() {
       return element("td", {}, button);
     }));
     const cell = element("td", { className: "sampler" });
-    if (track.patterns.some((pattern) => pattern.notes.length)) {
-      const on = what() !== "audio" && sampling.has(track.index), done = on && !unsampled().some((plan) => plan.track === track.index) && samples.has(track.index);
-      const button = element("button", {
-        className: "sample", textContent: done ? "Sampled" : on ? "On" : "Off", disabled: Boolean(busy) || track.arpeggiator || what() === "audio",
-        title: what() === "audio" ? "Instruments need the MIDI tracks. Choose them under What to record." : track.arpeggiator ? "Switch this track's arpeggiator off to sample it." : "Also record single notes, for an instrument on the MIDI track.",
-        onclick: () => { toggleSampler(track, on); draw(); },
-      });
-      button.dataset.key = `sample${track.index}`;
-      button.setAttribute("aria-label", `Sample ${track.name}`);
-      button.setAttribute("aria-pressed", on);
-      cell.append(button);
-    }
+    const on = what() !== "audio" && sampling.has(track.index), done = on && !unsampled().some((plan) => plan.track === track.index) && samples.has(track.index);
+    const button = element("button", {
+      className: "sample", textContent: done ? "Sampled" : on ? "On" : "Off", disabled: Boolean(busy) || track.arpeggiator || what() === "audio",
+      title: what() === "audio" ? "Instruments need the MIDI tracks. Choose them under What to record." : track.arpeggiator ? "Switch this track's arpeggiator off to sample it." : hasNotes(track) ? "Also record single notes, for an instrument on the MIDI track." : "Record this track's whole instrument. It gets a MIDI track without clips.",
+      onclick: () => { toggleSampler(track, on); draw(); },
+    });
+    button.dataset.key = `sample${track.index}`;
+    button.setAttribute("aria-label", `Sample ${track.name}`);
+    button.setAttribute("aria-pressed", on);
+    cell.append(button);
     row.append(cell);
     return row;
   }));
@@ -307,6 +305,8 @@ function draw() {
   drawGrid();
   const all = chosen(), left = missing(), idle = !busy;
   $("tempo").textContent = project ? `${project.tempo} BPM` : "–";
+  $("scale").hidden = !project?.scale;
+  $("scale").textContent = project?.scale?.name ?? "";
   $("projectName").textContent = project ? project.name || `Project ${project.number + 1}` : "No project";
   $("lamp").textContent = link ? "SEQTRAK" : "Not connected";
   $("lamp").classList.toggle("live", Boolean(link));
@@ -318,22 +318,23 @@ function draw() {
   const wanted = !again ? left : loops() ? all : [], toSample = again ? allPlans : newPlans;
   // Two passes, plus ringing out and changing patterns.
   const seconds = wanted.reduce((sum, take) => sum + (take.beats * 120) / project.tempo + 1.6, 0)
-    + toSample.reduce((sum, plan) => sum + plan.pitches.length * (plan.hold + 1.2), 0); // ringing out varies by sound
+    + toSample.reduce((sum, plan) => sum + plan.pitches.length * (plan.hold ?? 1.5) + plan.pitches.length * 1.2, 0); // ringing out varies by sound
   const time = seconds < 90 ? `${Math.ceil(seconds / 10) * 10} seconds` : `${Math.round(seconds / 60)} minutes`;
   const unplayable = loops() || !project ? [] : project.tracks.filter((track) => all.some((take) => take.track === track.index) && !sampling.has(track.index));
   const silent = unplayable.length ? ` ${unplayable.map((track) => track.name).join(", ")} will be MIDI only${unplayable.some((track) => track.arpeggiator) ? ", as an arpeggiator that is on cannot be sampled" : ""}.` : "";
-  $("recordText").textContent = !all.length ? (loops() ? "Each pattern is recorded on its own, as a clean loop." : "Records single notes, for instruments that play the MIDI clips. No audio loops.")
+  const nothing = !all.length && !allPlans.length, made = [loops() && all.length && plural(all.length, "pattern"), allPlans.length && plural(allPlans.length, "instrument")].filter(Boolean).join(" and ");
+  $("recordText").textContent = nothing ? (loops() ? "Each pattern is recorded on its own, as a clean loop." : "Records single notes, for instruments that play the MIDI clips. No audio loops.")
     : !loops() && !allPlans.length ? "Switch on Sampler for at least one track."
     : !again ? `${[left.length && plural(left.length, "pattern"), newPlans.length && plural(newPlans.length, "instrument")].filter(Boolean).join(" and ")} to record, about ${time}. You will hear them play.${silent}`
-      : loops() ? `All ${plural(all.length, "pattern")}${allPlans.length ? ` and ${plural(allPlans.length, "instrument")}` : ""} recorded.` : `${plural(allPlans.length, "instrument")} recorded.${silent}`;
-  $("record").textContent = all.length && again && (loops() || allPlans.length) ? "Record again" : "Record audio";
-  $("record").disabled = !idle || !link || !all.length || (!loops() && !allPlans.length);
+      : `${loops() && all.length ? "All " : ""}${made} recorded.${silent}`;
+  $("record").textContent = made && again ? "Record again" : "Record audio";
+  $("record").disabled = !idle || !link || !made;
   $("recording").elements.what.disabled = !idle;
 
   const notes = allPlans.reduce((sum, plan) => sum + plan.pitches.length, 0);
   $("sampleOptions").hidden = !allPlans.length;
   $("sampling").hidden = what() === "audio";
-  $("sampleText").textContent = allPlans.length ? `${plural(notes, "note")} from ${plural(allPlans.length, "instrument")}. Their MIDI tracks get a Simpler with the samples mapped.`
+  $("sampleText").textContent = allPlans.length ? `${plural(notes, "note")} from ${plural(allPlans.length, "instrument")}. Their MIDI tracks get a Simpler with the samples mapped.${allPlans.some((plan) => plan.hold === null) ? " Kits get a Drum Rack: all seven keys are held until they fade, whatever is set here." : ""}${allPlans.some((plan) => !hasNotes(project.tracks[plan.track])) ? " Tracks without patterns are sampled over their full range." : ""}`
     : "Switch on Sampler for a track to get its sound as a playable instrument on the MIDI track.";
   for (const field of $("sampling").elements) field.disabled = !idle;
   $("earlierText").textContent = !earlier ? `Records only what is new since then. The file is called "${MANIFEST}".`
@@ -341,14 +342,15 @@ function draw() {
   $("earlier").disabled = !idle || !project;
 
   const done = all.length - left.length, ready = allPlans.length - newPlans.length;
-  $("exportText").textContent = !all.length ? "Makes a Set for Live 12.4 or later, plus WAV and MIDI files."
+  $("exportText").textContent = !all.length && ready ? `${plural(ready, "sampled instrument")}, on MIDI tracks without clips.`
+    : !all.length ? "Makes a Set for Live 12.4 or later, plus WAV and MIDI files."
     : !loops() ? (ready ? `MIDI for every chosen pattern, with ${ready < allPlans.length ? `${ready} of ` : ""}${plural(allPlans.length, "sampled instrument")}. No audio loops.` : "Nothing recorded yet, so this exports MIDI only.")
     : what() === "audio" ? (!done ? "Record first: there is no audio to export yet." : left.length ? `${done} of ${plural(all.length, "pattern")} have audio. The rest are left out.` : "Audio for every chosen pattern. No MIDI.")
     : !done ? "Nothing recorded yet, so this exports MIDI only."
       : left.length ? `${done} of ${plural(all.length, "pattern")} have audio. The rest export as MIDI only.`
         : "Audio and MIDI for every chosen pattern.";
   $("save").hidden = !window.showDirectoryPicker;
-  $("save").disabled = $("zip").disabled = !idle || !all.length || (what() === "audio" && !done);
+  $("save").disabled = $("zip").disabled = !idle || (!all.length && !ready) || (what() === "audio" && !done);
   $("zip").classList.toggle("on", !window.showDirectoryPicker);
 
   const warnings = [...scanWarnings, ...(missingNotes && what() !== "audio" ? [missingNotes] : []), ...recordWarnings];

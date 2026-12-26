@@ -54,14 +54,15 @@ function audioClip(clip, ...rest) {
   }, { WARP: warp });
 }
 
+// Measured in Live: at 0 dB, Simpler and Drum Sampler add 7.9 dB at velocity 127 and take
+// off 0.9 dB at 64. This volume plays the samples as loud as they were recorded.
+const levelAt = (velocity) => -(7.9 - ((127 - velocity) * 8.8) / 63);
+
 /** A Simpler that maps the samples over the keyboard. Every edition of Live has it. */
 function simpler({ name, oneShot, velocity, parts }) {
-  // Measured in Live: at 0 dB, Simpler adds 7.9 dB at velocity 127 and takes off
-  // 0.9 dB at 64. This plays the samples as loud as they were recorded.
-  const volume = -(7.9 - ((127 - velocity) * 8.8) / 63);
   const seconds = Math.max(...parts.map((part) => part.frames / part.rate));
   return render(template.simpler, {
-    NAME: name, VOLUME: number(volume), TRIGGER: oneShot ? 4 : 0, DECAY: oneShot ? number(Math.min(60000, seconds * 1000)) : 600,
+    NAME: name, VOLUME: number(levelAt(velocity)), TRIGGER: oneShot ? 4 : 0, DECAY: oneShot ? number(Math.min(60000, seconds * 1000)) : 600,
   }, {
     PARTS: parts.map((part, n) => render(template.samplePart, {
       ID: n, NAME: part.name, ROOT: part.pitch, LOW: part.low, HIGH: part.high,
@@ -70,14 +71,31 @@ function simpler({ name, oneShot, velocity, parts }) {
   });
 }
 
+/** A Drum Rack with one pad per sample, each with its own Drum Sampler. */
+function drumRack({ name, oneShot, velocity, parts }) {
+  const volume = levelAt(velocity) + (oneShot ? 1.6 : 0); // its Trigger mode is that much quieter, also measured
+  const lowest = Math.min(...parts.map((part) => part.pitch));
+  return render(template.drumRack, { NAME: name, SCROLL: Math.max(0, Math.min(28, 28 - (lowest >> 2))) }, {
+    PADS: parts.map((part, n) => render(template.drumPad, { ID: n, NAME: part.title, SELECTED: n === 0, NOTE: 128 - part.pitch }, {
+      DEVICE: render(template.drumCell, {
+        // One-shots play to the end. Others stop with the note, as quickly as on the SEQTRAK.
+        NAME: part.title, VOLUME: number(volume), GATE: oneShot ? 0 : 1, DECAY: 0.05,
+        FILE: part.file, FILE_SIZE: part.fileSize, FRAMES: part.frames, RATE: part.rate,
+      }),
+    })).join(""),
+  });
+}
+
 /**
  * tracks: [{kind: "group"|"midi"|"audio", name, color, channel?, muted, group?, instrument?, clips: [{key, name, beats, ...}]}]
  *   `group` is the index of the group track it is in, which must come right before its tracks.
- *   A MIDI track with an `instrument` {name, oneShot, velocity, parts} plays that instead of the SEQTRAK.
+ *   A MIDI track with an `instrument` {name, kit, oneShot, velocity, parts} plays that instead of
+ *   the SEQTRAK: a Drum Rack for a kit, or else a Simpler.
  *   a clip has `row` for its Session scene, plus `notes`, or `file`, `fileSize`, `frames`, `rate`.
+ * scale: {root, live}, shown for the Set and its MIDI clips, or null to keep Live's own.
  * placements: [{track, clip, start, beats}] by index; sections: [{name, start}].
  */
-export function liveSet({ tempo, tracks, rows, placements, sections, view }) {
+export function liveSet({ tempo, scale, tracks, rows, placements, sections, view }) {
   // Automation targets need ids unique across the Set; the main track keeps its own.
   let id = 1 + Math.max(...[...template.set.matchAll(/ Id="(\d+)"/g)].map((m) => +m[1]));
   const fresh = (xml) => xml.replace(/<(Pointee|[\w.]*Target(?:s?\.\d+)?) Id="\d+"/g, (_, tag) => `<${tag} Id="${id++}"`);
@@ -110,12 +128,12 @@ export function liveSet({ tempo, tracks, rows, placements, sections, view }) {
       AUDIO_TARGET: grouped ? "AudioOut/GroupTrack" : "AudioOut/Main", AUDIO_NAME: grouped ? "Group" : "Master",
       ...(track.kind !== "midi" ? {} : track.instrument ? { OUT_TARGET: "MidiOut/None", OUT_NAME: "None", OUT_CHANNEL: "" } : midiOut(track.channel)),
     }, {
-      DEVICES: track.instrument ? simpler(track.instrument) : "",
+      DEVICES: !track.instrument ? "" : track.instrument.kit ? drumRack(track.instrument) : simpler(track.instrument),
       SLOTS: slots.join(""), FREEZE_SLOTS: all.map((n) => slot(n)).join(""), ARRANGEMENT: arranged.join(""),
     }));
   });
 
-  return render(template.set, { TEMPO: tempo, NEXT_ID: id, VIEW: view === "arrangement" ? 0 : 1 }, {
+  const xml = render(template.set, { TEMPO: tempo, NEXT_ID: id, VIEW: view === "arrangement" ? 0 : 1 }, {
     TRACKS: trackXml.join(""),
     MAIN_SLOTS: all.map((n) => slot(n)).join(""),
     SCENES: rows.map((name, n) => render(template.scene, { ID: n, NAME: name, TEMPO: tempo })).join(""),
@@ -123,4 +141,8 @@ export function liveSet({ tempo, tracks, rows, placements, sections, view }) {
       `<Locator Id="${n}"><LomId Value="0" /><Time Value="${number(start)}" /><Name Value="${escape(name)}" />` +
       `<Annotation Value="" /><IsSongStart Value="false" /></Locator>`).join(""),
   });
+  if (!scale) return xml;
+  const on = scale.live !== null; // Live has no custom scales, so it shows none for those
+  return xml.replace(/<ScaleInformation>\s*<Root Value="\d+" \/>\s*<Name Value="\d+" \/>/g, `<ScaleInformation><Root Value="${scale.root}" /><Name Value="${scale.live ?? 0}" />`)
+    .replace(/<(IsInKey|InKey) Value="\w+" \/>/g, `<$1 Value="${on}" />`);
 }

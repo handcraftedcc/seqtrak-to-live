@@ -1,8 +1,11 @@
 // Decides what to record and where it goes. No device or browser access.
-import { TYPE_DRUMKIT, TYPE_SAMPLER } from "./seqtrak.js";
+import { noteName } from "./notes.js";
+import { TYPE_DRUM, TYPE_DRUMKIT, TYPE_SAMPLER } from "./seqtrak.js";
 
 export const keyOf = (track, pattern) => `${track},${pattern}`;
 export const beatsOf = (pattern) => pattern.steps / 4;
+
+export const hasNotes = (track) => track.patterns.some((pattern) => pattern.notes.length);
 
 /** Every pattern that has notes, except the excluded keys. */
 export function takes(project, excluded = new Set()) {
@@ -12,27 +15,40 @@ export function takes(project, excluded = new Set()) {
 }
 
 /** On these every key is its own sound, so one sample cannot stand in for the next key. */
-const separateKeys = (track) => [TYPE_DRUMKIT, TYPE_SAMPLER].includes(track.type);
+export const separateKeys = (track) => [TYPE_DRUMKIT, TYPE_SAMPLER].includes(track.type);
+
+// Their seven sounds, on the seven keys of the unit. Read from a real one, which is silent beside them.
+const KIT_KEYS = [60, 61, 62, 63, 64, 65, 66];
+export const padName = (pitch) => (KIT_KEYS.includes(pitch) ? `Key ${pitch - 59}` : noteName(pitch));
 
 /**
- * How to sample a track's instrument, or null if it has no notes.
+ * How to sample a track's instrument. Without any patterns to go by, that is everything it can play.
  * range: "played", "full", or the octaves to add around the played notes;
  * every: semitones between samples; hold: seconds to hold, or "auto".
  */
 export function samplePlan(track, tempo, { range, every, hold }) {
   const notes = track.patterns.flatMap((pattern) => pattern.notes);
-  if (!notes.length) return null;
+  if (!notes.length) {
+    range = "full";
+    if (track.type === TYPE_DRUM) notes.push({ pitch: 60, velocity: 100, gate: 0 }); // the one its steps play
+  }
   const played = [...new Set(notes.map((note) => note.pitch))].sort((a, b) => a - b);
   const pitches = new Set(played); // always sampled, so the clips sound right
-  if (range !== "played" && !separateKeys(track)) {
+  const velocity = notes.length ? Math.max(...notes.map((note) => note.velocity)) : 100;
+  if (separateKeys(track)) {
+    KIT_KEYS.forEach((pitch) => pitches.add(pitch));
+    // Their sounds can be long, so hold each until it has faded instead of for a set time.
+    return { track: track.index, pitches: [...pitches].sort((a, b) => a - b), velocity, hold: null };
+  }
+  if (range !== "played" && (hasNotes(track) || track.type !== TYPE_DRUM)) {
     const around = 12 * range;
     const [low, high] = range === "full" ? [24, 108] : [played[0] - around, played.at(-1) + around];
     for (let pitch = Math.max(0, low); pitch <= Math.min(127, high); pitch += +every) pitches.add(pitch);
   }
-  const longest = (Math.max(...notes.map((note) => note.gate)) / 480) * (60 / tempo);
+  const longest = notes.length ? (Math.max(...notes.map((note) => note.gate)) / 480) * (60 / tempo) : 2;
   return {
     track: track.index, pitches: [...pitches].sort((a, b) => a - b),
-    velocity: Math.max(...notes.map((note) => note.velocity)),
+    velocity,
     hold: track.oneShot ? 0.1 : hold === "auto" ? Math.min(8, Math.max(0.5, longest)) : +hold,
   };
 }
@@ -43,8 +59,6 @@ export function keyZones(track, pitches) {
   const split = (n) => (pitches[n - 1] + pitches[n]) >> 1; // last key of the lower one
   return pitches.map((_, n) => [n ? split(n) + 1 : 0, n + 1 < pitches.length ? split(n + 1) : 127]);
 }
-
-export const noteName = (pitch) => `${["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][pitch % 12]}${Math.floor(pitch / 12) - 2}`;
 
 /**
  * Sections and placements for the Arrangement, starting at beat 0. Each

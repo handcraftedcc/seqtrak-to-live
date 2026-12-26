@@ -13,6 +13,8 @@ export class FakeSeqtrak {
     this.scenes = {}; // index -> [patterns, mutes]
     this.selected = this.types.map(() => 0);
     this.muted = this.types.map(() => false);
+    this.key = 64; // C
+    this.pads = [60, 62, 63, 65, 67, 68, 70]; // the notes of the Synth keys
     this.playing = null; // start time while running
     this.hits = []; // {time, track} of every sound made
     this.timers = [];
@@ -79,8 +81,9 @@ export class FakeSeqtrak {
       return { 0x20: [this.playing ? 1 : 0], 0x17: [0], 0x15: [0], 0x16: text("Demo") }[low];
     }
     if (high === 0x01) return { 0x3c: [this.types[t]], 0x35: text(`Sound ${t + 1}`) }[low];
-    if (high === 0x31) return low === 0x0d ? [this.types[t] === 1 || this.types[t] === 3 ? 0 : 2] : [this.arpeggiator === t ? 1 : 0];
-    if (high === 0x30 && mid === 0x40) return { 0x76: split14(this.tempo), 0x79: [0], 0x7c: split14(128) }[low];
+    if (high === 0x31) return low === 0x0d ? [this.types[t] === 1 ? 0 : 2] : [this.arpeggiator === t ? 1 : 0];
+    if (high === 0x30 && mid === 0x40) return { 0x76: split14(this.tempo), 0x79: [0], 0x7c: split14(128), 0x7e: [this.scale], 0x7f: [this.key] }[low];
+    if (high === 0x30 && mid === 0x4d) return [this.pads[low & 15]]; // the same in all eight scales here
     if (high === 0x30) {
       if (low === 0) return [100];
       if (low === 0x0f) return [this.selected[t]];

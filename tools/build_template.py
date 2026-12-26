@@ -3,9 +3,12 @@
 Needed only to move to a newer Live format. Give it a Set saved by that Live
 with at least one empty MIDI track, one empty audio track and one MIDI clip,
 a Set with an audio clip, one with a group track, one with a multi-sample
-Simpler, and Live's default Simpler preset:
+Simpler, Live's default Simpler preset, a Set with a plain Drum Rack, such as
+Live's own "APC20 Demo.als", Live's default Drum Sampler preset, and a rack
+preset that uses Drum Sampler:
 
-    python tools/build_template.py blank.als audio.als group.als multisample.als Simpler.adv
+    python tools/build_template.py blank.als audio.als group.als multisample.als Simpler.adv drumrack.als \\
+        "Drum Sampler.adv" kit.adg
 """
 
 import gzip
@@ -133,6 +136,66 @@ def sample_file(sample_ref):
     fill(sample_ref, "SourceContext", None)
 
 
+def drum_rack_templates(rack):
+    pad = rack.find("Branches")[0]
+    rack.set("Id", "0")
+    for device in (rack, pad.find("MixerDevice")):
+        fill(device, "LastPresetRef/Value", None)
+        fill(device, "SourceContext/Value", None)
+    fill(rack, "ReturnBranches", None)
+    fill(rack, "MacroVariations/MacroSnapshots", None)
+    for n in range(16):
+        put(rack, "MacroControls.%d/LomId" % n, "0")
+        put(rack, "MacroControls.%d/Manual" % n, "0")
+        put(rack, "MacroDisplayNames.%d" % n, "Macro %d" % (n + 1))
+        put(rack, "MacroDefaults.%d" % n, "-1")
+        put(rack, "MacroAnnotations.%d" % n, "")
+        put(rack, "MacroColor.%d" % n, "-1")
+    for path, value in {
+        "UserName": "{{NAME}}", "ShouldShowPresetName": "true", "Annotation": "",
+        "IsReturnBranchesListVisible": "false", "PadScrollPosition": "{{SCROLL}}",
+    }.items():
+        put(rack, path, value)
+    fill(rack, "Branches", "{{PADS}}")
+
+    pad.set("Id", "{{ID}}")
+    fill(pad, "SourceContext/Value", None)
+    fill(pad, "MixerDevice/SendInfos", None)
+    fill(pad, "DeviceChain/MidiToAudioDeviceChain/Devices", "{{DEVICE}}")
+    for path, value in {
+        "Name/EffectiveName": "{{NAME}}", "Name/UserName": "{{NAME}}", "Name/Annotation": "", "IsSelected": "{{SELECTED}}",
+        "MixerDevice/Volume/Manual": "1", "MixerDevice/Panorama/Manual": "0", "MixerDevice/Speaker/Manual": "true",
+        # Live counts these notes down from 128. Each pad plays its device at C3.
+        "BranchInfo/ReceivingNote": "{{NOTE}}", "BranchInfo/SendingNote": "60", "BranchInfo/ChokeGroup": "0",
+    }.items():
+        put(pad, path, value)
+    assert pad.find("MixerDevice/RoutingHelper/Routable/Target").get("Value") == "AudioOut/None"
+    return text(rack), text(pad)
+
+
+def drum_cell_template(device, sample):
+    device.set("Id", "0")
+    fill(device, "LastPresetRef/Value", None)
+    fill(device, "SourceContext/Value", None)
+    ref = sample.find("Value/SampleRef")
+    ref.set("Id", "0")
+    sample_file(ref)
+    for path, value in {
+        "LastModDate": "0", "SampleUsageHint": "0", "SamplesToAutoWarp": "0",
+        "DefaultDuration": "{{FRAMES}}", "DefaultSampleRate": "{{RATE}}",
+    }.items():
+        put(ref, path, value)
+    device.find("UserSample/Value").append(ref)
+    for path, value in {
+        "UserName": "{{NAME}}", "ShouldShowPresetName": "true", "Volume/Manual": "{{VOLUME}}",
+        "Voice_Filter_On/Manual": "false", "Effect_On/Manual": "false",
+        "Voice_Envelope_Mode/Manual": "{{GATE}}",  # 0 is Trigger, 1 is Gate
+        "Voice_Envelope_Hold/Manual": "60", "Voice_Envelope_Decay/Manual": "{{DECAY}}",
+    }.items():
+        put(device, path, value)
+    return text(device)
+
+
 def clip_template(clip):
     clip.set("Id", "{{ID}}")
     clip.set("Time", "{{START}}")
@@ -170,7 +233,7 @@ def clip_template(clip):
     return text(clip)
 
 
-def main(blank_path, audio_path, group_path, multisample_path, simpler_path):
+def main(blank_path, audio_path, group_path, multisample_path, simpler_path, rack_path, cell_path, kit_path):
     root = load(blank_path)
     live = root[0]
     tracks = live.find("Tracks")
@@ -188,6 +251,9 @@ def main(blank_path, audio_path, group_path, multisample_path, simpler_path):
         "simpler": simpler_template(next(load(simpler_path).iter("OriginalSimpler"))),
         "samplePart": part_template(next(load(multisample_path).iter("MultiSamplePart"))),
     }
+    parts["drumRack"], parts["drumPad"] = drum_rack_templates(next(load(rack_path).iter("DrumGroupDevice")))
+    parts["drumCell"] = drum_cell_template(
+        next(load(cell_path).iter("DrumCell")), next(load(kit_path).iter("DrumCell")).find("UserSample"))
     scene = live.find("Scenes")[0]
     scene.set("Id", "{{ID}}")
     put(scene, "Name", "{{NAME}}")
