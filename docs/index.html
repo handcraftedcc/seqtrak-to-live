@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Record a Yamaha SEQTRAK project pattern by pattern and export it as an Ableton Live Set.">
+<title>SEQTRAK to Live</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23262626' d='M0 0h16v16H0z'/%3E%3Cpath fill='%23ffad56' d='M3 3h2v10H3zM7 3h2v10H7z'/%3E%3Cpath fill='%2303c3d5' d='M11 3h2v10h-2z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>SEQTRAK to Live</h1>
+  <div class="readouts">
+    <span class="readout" id="tempo" title="Project tempo">–</span>
+    <span class="readout" id="projectName" title="Project">No project</span>
+  </div>
+  <span class="grow"></span>
+  <span class="lamp" id="lamp">Not connected</span>
+  <button id="scan" class="on">Connect</button>
+</header>
+
+<main>
+  <section class="session" aria-label="Patterns">
+    <div class="empty" id="empty">
+      <p>Load a project on the SEQTRAK, stop playback, and connect it by USB.</p>
+      <p class="dim">Then press Connect and allow MIDI access. Works in Chrome and Edge. Nothing leaves your computer.</p>
+    </div>
+    <div class="scroll"><table id="grid" hidden><thead></thead><tbody></tbody></table></div>
+  </section>
+
+  <aside>
+    <section class="device">
+      <h2>Record</h2>
+      <p class="dim" id="recordText"></p>
+      <button id="record" class="wide rec" disabled>Record audio</button>
+    </section>
+    <form class="device" id="sampling">
+      <h2>Sample instruments</h2>
+      <p class="dim" id="sampleText"></p>
+      <div id="sampleOptions" hidden>
+        <label class="field"><span>Range</span><select name="range">
+          <option value="played">Played notes</option>
+          <option value="1" selected>Played ±1 octave</option>
+          <option value="2">Played ±2 octaves</option>
+          <option value="full">Full (C0 to C7)</option>
+        </select></label>
+        <label class="field"><span>Sample every</span><select name="every">
+          <option value="1">Semitone</option>
+          <option value="3" selected>3 semitones</option>
+          <option value="6">6 semitones</option>
+          <option value="12">Octave</option>
+        </select></label>
+        <label class="field"><span>Hold each note</span><select name="hold">
+          <option value="auto">As long as played</option>
+          <option value="1">1 second</option>
+          <option value="2">2 seconds</option>
+          <option value="4">4 seconds</option>
+          <option value="8">8 seconds</option>
+        </select></label>
+      </div>
+    </form>
+    <section class="device">
+      <h2>Add to an earlier export</h2>
+      <p class="dim" id="earlierText"></p>
+      <input type="file" id="earlierFile" accept=".json" hidden>
+      <button id="earlier" class="wide" type="button" disabled>Choose its .json file</button>
+    </section>
+    <form class="device" id="options">
+      <h2>Export</h2>
+      <label class="field"><span>Set name</span><input type="text" name="name" maxlength="80" autocomplete="off" spellcheck="false"></label>
+      <fieldset class="field"><legend>Arrange by</legend>
+        <span class="switch">
+          <label><input type="radio" name="layout" value="scenes" checked><span>Scenes</span></label>
+          <label><input type="radio" name="layout" value="patterns"><span>Patterns</span></label>
+        </span>
+      </fieldset>
+      <fieldset class="field"><legend>Open in</legend>
+        <span class="switch">
+          <label><input type="radio" name="view" value="session" checked><span>Session</span></label>
+          <label><input type="radio" name="view" value="arrangement"><span>Arrangement</span></label>
+        </span>
+      </fieldset>
+      <fieldset class="field"><legend>Empty tracks</legend>
+        <span class="switch">
+          <label><input type="radio" name="allTracks" value="yes" checked><span>Include</span></label>
+          <label><input type="radio" name="allTracks" value="no"><span>Leave out</span></label>
+        </span>
+      </fieldset>
+      <p class="dim" id="exportText"></p>
+      <button id="save" class="wide on" type="button" disabled>Save to folder</button>
+      <button id="zip" class="wide" type="button" disabled>Download zip</button>
+    </form>
+  </aside>
+</main>
+
+<ul id="warnings" hidden></ul>
+
+<footer>
+  <span id="status" role="status">Ready</span>
+  <progress id="progress" max="1" value="0" hidden aria-label="Progress"></progress>
+  <button id="cancel" hidden>Cancel</button>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

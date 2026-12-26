@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>SEQTRAK Importer</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f4f2; --panel: #fff; --line: #d6d6d1; --text: #1c1c1a; --dim: #6b6b66; --accent: #0f766e; --on: #fff; --bad: #b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #191918; --panel: #232322; --line: #3b3b39; --text: #ededea; --dim: #a0a09a; --accent: #2dd4bf; --on: #10201e; --bad: #ff8a7a; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0 auto; max-width: 760px; padding: 28px 20px 60px; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  p { margin: 0 0 14px; }
+  .dim { color: var(--dim); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 16px 0; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; font-weight: 600; white-space: nowrap; padding: 3px 12px 3px 0; }
+  th small { display: block; font-weight: 400; color: var(--dim); max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
+  thead th { color: var(--dim); font-weight: 400; font-size: 13px; }
+  td { padding: 3px; }
+  td button { width: 100%; min-width: 58px; padding: 5px 4px; font-size: 13px; }
+  td .none { display: block; text-align: center; color: var(--line); }
+  button { font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 8px 16px; cursor: pointer; }
+  button[aria-pressed=true], button.main { background: var(--accent); border-color: var(--accent); color: var(--on); }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  fieldset { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+  legend { font-weight: 600; padding: 0; margin-bottom: 2px; }
+  progress { width: 100%; accent-color: var(--accent); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .bad { color: var(--bad); }
+  ul { margin: 8px 0 0; padding-left: 20px; }
+</style>
+<h1>SEQTRAK Importer</h1>
+<p class="dim">Load your project on the SEQTRAK, stop it, then import. Clips are added to the Set open in Live, and its tempo changes to match.</p>
+
+<section id="grid" hidden>
+  <p><strong id="title"></strong> <span class="dim">Click a pattern to leave it out.</span></p>
+  <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+  <ul id="scanWarnings"></ul>
+</section>
+
+<section>
+  <form id="options">
+    <fieldset><legend>Import into</legend>
+      <label><input type="radio" name="target" value="session" checked> Session View</label>
+      <label><input type="radio" name="target" value="arrangement"> Arrangement</label>
+    </fieldset>
+    <fieldset id="layout" hidden><legend>Arrange by</legend>
+      <label><input type="radio" name="layout" value="scenes" checked> SEQTRAK scenes, in order</label>
+      <label><input type="radio" name="layout" value="patterns"> Patterns, one after another</label>
+    </fieldset>
+    <fieldset><legend>Options</legend>
+      <label><input type="checkbox" name="audio" checked> Record audio</label>
+      <label><input type="checkbox" name="allTracks" checked> Create all 11 tracks, even empty ones</label>
+    </fieldset>
+  </form>
+  <div class="row">
+    <button class="main" id="import">Import</button>
+    <button id="scan">Scan only</button>
+    <button id="cancel" hidden>Cancel</button>
+    <span class="dim" id="estimate"></span>
+  </div>
+  <div id="working" hidden><p id="step" style="margin-top:14px"></p><progress max="1" value="0"></progress></div>
+  <div id="message" role="status" style="margin-top:14px" hidden></div>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const excluded = new Set();
+let project = null, projectText = "", busy = false;
+
+const form = () => new FormData($("options"));
+const post = (path, body = {}) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function element(tag, text, props = {}) {
+  return Object.assign(document.createElement(tag), { textContent: text }, props);
+}
+
+function list(items) {
+  const ul = element("ul", "");
+  ul.append(...items.map((text) => element("li", text)));
+  return ul;
+}
+
+function drawGrid() {
+  $("grid").hidden = !project;
+  if (!project) return;
+  $("title").textContent = `Project ${project.number}${project.name ? " " + project.name : ""}, ${project.tempo} BPM.`;
+  const count = Math.max(...project.tracks.map((t) => t.patterns.length));
+  const head = element("tr", "");
+  head.append(element("th", "Track"), ...Array.from({ length: count }, (_, n) => element("th", `Pattern ${n + 1}`)));
+  document.querySelector("thead").replaceChildren(head);
+  document.querySelector("tbody").replaceChildren(...project.tracks.map((track) => {
+    const row = element("tr", ""), name = element("th", `${track.index + 1} ${track.name}`);
+    name.append(element("small", track.sound || track.type, { title: track.sound }));
+    row.append(name, ...track.patterns.map((pattern) => {
+      const cell = element("td", "");
+      if (!pattern.notes) { cell.append(element("span", "–", { className: "none", title: "Empty" })); return cell; }
+      const key = `${track.index},${pattern.index}`;
+      const button = element("button", `${pattern.steps} steps`, { title: `${pattern.notes} notes`, disabled: busy });
+      button.setAttribute("aria-label", `${track.name} pattern ${pattern.index + 1}, ${pattern.steps} steps`);
+      button.setAttribute("aria-pressed", !excluded.has(key));
+      button.onclick = () => {
+        excluded.has(key) ? excluded.delete(key) : excluded.add(key);
+        button.setAttribute("aria-pressed", !excluded.has(key));
+        drawOptions();
+      };
+      cell.append(button);
+      return cell;
+    }));
+    return row;
+  }));
+  $("scanWarnings").replaceChildren(...project.warnings.map((text) => element("li", text)));
+}
+
+function drawOptions() {
+  $("layout").hidden = form().get("target") !== "arrangement";
+  let text = "";
+  if (project && form().has("audio")) {
+    const chosen = project.tracks.flatMap((t) => t.patterns.filter((p) => p.notes && !excluded.has(`${t.index},${p.index}`)));
+    // Two passes and a spare beat, plus about three seconds of setup, for each pattern.
+    const seconds = chosen.reduce((sum, p) => sum + (p.steps / 2 + 1) * 60 / project.tempo + 3, 0);
+    if (seconds) text = `Recording takes about ${seconds < 90 ? Math.ceil(seconds / 10) * 10 + " seconds" : Math.round(seconds / 60) + " minutes"}.`;
+  }
+  $("estimate").textContent = text;
+}
+
+function show(status) {
+  busy = status.busy;
+  const text = JSON.stringify(status.project);
+  if (text !== projectText) {
+    projectText = text; project = status.project; excluded.clear();
+  }
+  drawGrid(); drawOptions();
+  $("import").disabled = $("scan").disabled = busy;
+  $("cancel").hidden = $("working").hidden = !busy;
+  $("step").textContent = status.text;
+  document.querySelector("progress").value = status.fraction;
+  const message = $("message");
+  message.hidden = !["done", "error"].includes(status.state);
+  message.className = status.state === "error" ? "bad" : "";
+  message.replaceChildren(status.text, list(status.warnings || []));
+}
+
+let last = "";
+async function refresh() {
+  try {
+    const response = await fetch("/status"), text = await response.text();
+    if (text !== last) { last = text; show(JSON.parse(text)); }
+  } catch {
+    if (last !== "offline") {
+      last = "offline";
+      show({ busy: false, project: null, state: "error", text: "Live is not answering. Start it and check that SeqtrakImporter is chosen as a control surface.", fraction: 0 });
+      $("import").disabled = $("scan").disabled = true;
+    }
+  }
+  setTimeout(refresh, 400);
+}
+
+$("options").onchange = drawOptions;
+$("scan").onclick = () => post("/scan");
+$("cancel").onclick = () => post("/cancel");
+$("import").onclick = () => post("/import", {
+  target: form().get("target"), layout: form().get("layout"),
+  audio: form().has("audio"), allTracks: form().has("allTracks"),
+  excluded: [...excluded].map((key) => key.split(",").map(Number)),
+});
+refresh();
+</script>
+</html>
