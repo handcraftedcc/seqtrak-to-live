@@ -27,6 +27,16 @@ See [Status](#status) for what has been tested.
 If your computer plays its sounds through the SEQTRAK, they are recorded too. Before recording, choose
 other speakers in your sound settings. The page asks first if it notices.
 
+### Choose what to record
+
+- **Audio loops and MIDI** records every pattern and adds its notes as MIDI clips.
+- **Audio loops only** leaves out the MIDI tracks and files.
+- **MIDI with sampled instruments** skips the loops. It switches **Sampler** on for every track, so the
+  MIDI clips play in Live by themselves. Tracks with their arpeggiator on, or with Sampler off, are
+  exported as plain MIDI.
+
+The **About** button on the page has this and troubleshooting tips.
+
 ### Sample instruments
 
 Switch on **Sampler** for a track, and **Record audio** also records its sound note by note. The
@@ -79,6 +89,7 @@ file directly does not work, because browsers only allow MIDI and audio on web a
   all clips of the latest one are in time, within about 2 ms. In earlier ones some clips were 9 ms off,
   because the audio's arrival in the browser slipped. The page now goes by the time the audio was
   captured. No slip happened in the latest recording, so that case is tested only with simulated audio.
+- Recording only audio, or only instruments, is tested with a simulated SEQTRAK.
 - Sampling was tried on a real SEQTRAK with three instruments. A few samples lost their first
   milliseconds, and one caught a computer sound. Both are fixed, but only tested with simulated audio.
 - Checked in Live 12.4.17 on Windows: groups, and sampled instruments, which played the right pitches

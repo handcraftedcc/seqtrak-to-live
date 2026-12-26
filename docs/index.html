@@ -18,6 +18,7 @@
   </div>
   <span class="grow"></span>
   <span class="lamp" id="lamp">Not connected</span>
+  <button id="aboutOpen">About</button>
   <button id="scan" class="on">Connect</button>
 </header>
 
@@ -31,11 +32,16 @@
   </section>
 
   <aside>
-    <section class="device">
+    <form class="device" id="recording">
       <h2>Record</h2>
+      <label class="field"><span>What to record</span><select name="what">
+        <option value="both">Audio loops and MIDI</option>
+        <option value="audio">Audio loops only</option>
+        <option value="instruments">MIDI with sampled instruments</option>
+      </select></label>
       <p class="dim" id="recordText"></p>
-      <button id="record" class="wide rec" disabled>Record audio</button>
-    </section>
+      <button id="record" class="wide rec" type="button" disabled>Record audio</button>
+    </form>
     <form class="device" id="sampling">
       <h2>Sample instruments</h2>
       <p class="dim" id="sampleText"></p>
@@ -102,6 +108,43 @@
   <progress id="progress" max="1" value="0" hidden aria-label="Progress"></progress>
   <button id="cancel" hidden>Cancel</button>
 </footer>
+<dialog id="about" aria-labelledby="aboutTitle">
+  <form method="dialog"><h2 id="aboutTitle">About SEQTRAK to Live</h2><button aria-label="Close">Close</button></form>
+  <div class="help">
+    <p>Copies the project on your Yamaha SEQTRAK into an Ableton Live Set, with audio and MIDI clips for all 11 tracks. It all happens in your browser: nothing is uploaded.</p>
+
+    <h3>How to use it</h3>
+    <ol>
+      <li>Close the SEQTRAK app. Load your project on the SEQTRAK, stop it, and leave Song mode.</li>
+      <li>Set your computer to play its sounds through other speakers, not the SEQTRAK.</li>
+      <li>Press <b>Connect</b> and allow MIDI. Click any pattern you want to leave out.</li>
+      <li>Press <b>Record audio</b> and allow the microphone, which is how browsers ask for any audio input. Leave the SEQTRAK alone while it plays.</li>
+      <li>Save, then open the <b>.als</b> file in the new folder.</li>
+    </ol>
+
+    <h3>What to record</h3>
+    <p><b>Audio loops and MIDI</b> records every pattern, with its effects, arpeggiator and swing, and adds the notes as MIDI clips. The MIDI tracks start muted. Switch on <b>Sampler</b> for a track to make its MIDI playable in Live.</p>
+    <p><b>Audio loops only</b> leaves out the MIDI tracks and files.</p>
+    <p><b>MIDI with sampled instruments</b> skips the loops. It records single notes of each track and maps them in a Simpler, so the MIDI clips play in Live and you can change the notes. It has one velocity layer, held notes do not loop, and knob movements are not included.</p>
+
+    <h3>How it works</h3>
+    <p>The SEQTRAK sends one stereo mix over USB, so tracks are recorded one at a time with the others muted. Each pattern plays twice and the second pass is kept, so echoes and reverb carry over the loop point. Mutes and pattern selections are put back afterwards. Your notes and sounds are never changed.</p>
+
+    <h3>Troubleshooting</h3>
+    <details><summary>The SEQTRAK is not found</summary><p>Use Chrome or Edge on a computer. Check the USB cable, switch the SEQTRAK on, and close the SEQTRAK app. If it is still missing, unplug it, plug it in again and reload the page.</p></details>
+    <details><summary>I blocked MIDI or the microphone</summary><p>Click the icon to the left of the web address, allow both for this page, and reload.</p></details>
+    <details><summary>Another program is using the SEQTRAK</summary><p>Close Live and the SEQTRAK app while you record. With Sync on, Live can also start the SEQTRAK or change its tempo.</p></details>
+    <details><summary>There are notifications or music in my recording</summary><p>Your computer is playing its sounds through the SEQTRAK. Choose other speakers in your sound settings and record again.</p></details>
+    <details><summary>Clips sound slightly early or late</summary><p>Close other programs and record again. If you <a href="https://github.com/handcraftedcc/seqtrak-to-live/issues" target="_blank" rel="noopener">report it</a>, attach the file SEQTRAK to Live.json from your export: it holds the timing details, along with your project's notes and sound names.</p></details>
+    <details><summary>Live cannot find the audio</summary><p>If you downloaded the zip, extract all of it before opening the .als file. Keep the .als file in its folder.</p></details>
+    <details><summary>A MIDI track makes no sound in Live</summary><p>It is muted if the track also has audio, so that you do not hear it twice. Without a sampled instrument it plays the SEQTRAK itself: switch on Track for the SEQTRAK's output in Live's Link, Tempo &amp; MIDI settings.</p></details>
+    <details><summary>Instrument notes end too soon</summary><p>Raise Release in Simpler to hear more of the tail. For long held notes, choose a longer Hold each note and record again.</p></details>
+    <details><summary>Sampler is greyed out</summary><p>That track's arpeggiator is on. Switch it off on the SEQTRAK, then scan again.</p></details>
+    <details><summary>I changed the project since my last export</summary><p>Scan again, then choose the last export's SEQTRAK to Live.json under Add to an earlier export. Only new and changed patterns are recorded, into a second Set.</p></details>
+
+    <p class="dim">Needs a SEQTRAK with OS 2.00 and Live 12.4 or later. <a href="https://github.com/handcraftedcc/seqtrak-to-live" target="_blank" rel="noopener">Full documentation and source code</a>. Not made by or connected with Yamaha or Ableton.</p>
+  </div>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

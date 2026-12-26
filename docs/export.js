@@ -11,10 +11,11 @@ export const safeName = (text) => text.replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").re
 /**
  * audio: Map of take key to {channels, rate}. sampled: Map of track to
  * [{pitch, velocity, channels, rate}]. earlier: the manifest of the export this adds to.
+ * midi: false leaves out the notes, and with them every pattern without audio.
  * Returns [{path, data}], where a path ending in "/" is an empty folder.
  */
-export async function exportFiles(project, audio, { name, excluded, layout, view, allTracks, sampled = new Map(), earlier = null, timing = [] }) {
-  const chosen = takes(project, excluded), used = new Set(chosen.map((take) => take.track));
+export async function exportFiles(project, audio, { name, excluded, layout, view, allTracks, sampled = new Map(), earlier = null, timing = [], midi: withMidi = true }) {
+  const chosen = takes(project, excluded).filter((take) => withMidi || audio.has(take.key)), used = new Set(chosen.map((take) => take.track));
   const folder = `${safeName(name)} Project/`;
   // Live treats a folder holding this one as a project, and looks for samples in it.
   const files = [{ path: `${folder}Ableton Project Info/`, data: new Uint8Array() }];
@@ -30,7 +31,7 @@ export async function exportFiles(project, audio, { name, excluded, layout, view
       const clip = { pattern: take.pattern, name: `${track.sound || track.name} P${take.pattern + 1}`, row: rows.indexOf(take.pattern), beats: beatsOf(pattern) };
       const file = `${String(track.index + 1).padStart(2, "0")} ${track.name} P${take.pattern + 1}`;
       const notes = midiNotes(pattern), sound = audio.get(keyOf(take.track, take.pattern));
-      files.push({ path: `${folder}MIDI/${file}.mid`, data: midiFile({ name: clip.name, notes, beats: clip.beats, tempo: project.tempo, channel: track.index }) });
+      if (withMidi) files.push({ path: `${folder}MIDI/${file}.mid`, data: midiFile({ name: clip.name, notes, beats: clip.beats, tempo: project.tempo, channel: track.index }) });
       let recorded = null;
       if (sound) {
         const data = wav(sound.channels, sound.rate), path = `Samples/Recorded/${file}.wav`;
@@ -40,6 +41,10 @@ export async function exportFiles(project, audio, { name, excluded, layout, view
       return { midi: { ...clip, notes }, audio: recorded };
     });
     const recorded = mine.map((clip) => clip.audio).filter(Boolean);
+    if (!withMidi) {
+      tracks.push({ kind: "audio", index: track.index, name: title, color, muted: track.muted, clips: recorded });
+      continue;
+    }
     const midi = { kind: "midi", index: track.index, name: `${title} MIDI`, color, channel: track.index, clips: mine.map((clip) => clip.midi) };
     const samples = sampled.get(track.index);
     if (samples?.length) {

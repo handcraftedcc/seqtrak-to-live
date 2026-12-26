@@ -286,6 +286,20 @@ it("notices a computer sound after a sample has faded", () => {
   assert.ok(!comesBack(make([0, 0.6, 0.04], [0.9, 1, 0.012]), RATE, RATE / 2), "echoes are fine");
 });
 
+it("exports audio without any MIDI", async () => {
+  const { link } = connected();
+  const project = await readProject(link), sound = { channels: [new Float32Array(88200), new Float32Array(88200)], rate: RATE };
+  const settings = { name: "A", excluded: new Set(), layout: "patterns", view: "session", allTracks: false, midi: false };
+  const files = await exportFiles(project, new Map([["0,0", sound], ["7,1", sound]]), settings);
+  assert.ok(!files.some((file) => file.path.includes("/MIDI/")));
+  assert.equal(files.filter((file) => file.path.endsWith(".wav")).length, 2);
+  const xml = gunzipSync(files.find((file) => file.path.endsWith(".als")).data).toString();
+  assert.equal([...xml.matchAll(/<AudioTrack /g)].length, 2);
+  assert.ok(!/<(MidiTrack|GroupTrack) /.test(xml) && !xml.includes("{{") && !xml.includes("undefined"));
+  const listed = readManifest(new TextDecoder().decode(files.find((file) => file.path.endsWith(MANIFEST)).data));
+  assert.deepEqual(Object.keys(listed.patterns), ["0,0", "7,1"], "patterns without audio are not in the Set");
+});
+
 it("puts sampled instruments on the MIDI track, and tracks what was exported", async () => {
   const { unit, link } = connected();
   const project = await readProject(link), channels = [new Float32Array(9000), new Float32Array(9000)];
