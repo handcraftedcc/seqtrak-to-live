@@ -6,12 +6,13 @@ import { FakeSeqtrak, demoProject } from "./fake-seqtrak.js";
 import { Link, readProject } from "../../docs/seqtrak.js";
 import { scaleOf } from "../../docs/notes.js";
 import { MANIFEST, arrange, compare, keyZones, midiNotes, ranges, readManifest, samplePlan, takes } from "../../docs/planner.js";
-import { AudioIn, finish, latencySpread, recordAll, sampleAll, sessionLatency, trimSamples } from "../../docs/recorder.js";
+import { AudioIn, finish, latencySpreads, possibleLatencies, recordAll, sampleAll, sessionLatency, timingWarnings, trimSamples } from "../../docs/recorder.js";
 import { comesBack, cutLoop, firstOnset, fitStart, hasDropout } from "../../docs/align.js";
 import { exportFiles, safeName } from "../../docs/export.js";
 import { midiFile, wav, zip } from "../../docs/files.js";
 
 const RATE = 44100;
+const latencySpread = (recordings) => Math.max(0, ...latencySpreads(recordings).values());
 Link.TIMEOUT = 40; // the simulated unit answers at once
 
 /** Audio of the simulated unit: late by `latency`, delivered in uneven blocks. */
@@ -146,6 +147,58 @@ it("reads the input directly, whatever its block size, and counts lost audio", a
   assert.equal(blocks[2].end - blocks[1].end, 441 + 882, "the gap is counted");
   const take = (track, latency) => ({ track, type: 1, latency });
   assert.equal(Math.round(latencySpread([take(3, 0.05), take(3, 0.041), take(2, 0.02)])), 9);
+});
+
+describe("limits of the delay correction", () => {
+  const take = (type, latency, track = 0) => ({ track, type, latency });
+  const drum = (...all) => sessionLatency(all.map((latency) => take(1, latency))), pad = (...all) => sessionLatency(all.map((latency) => take(2, latency)));
+
+  it("corrects a steady delay up to 100 ms with drums", () => {
+    assert.deepEqual(drum(0.011, 0.012, 0.013), { seconds: 0.012, sure: true, late: false });
+    assert.equal(drum(0.09, 0.09).seconds, 0.09);
+    assert.deepEqual(drum(0.15, 0.151), { seconds: 0.02, sure: true, late: true });
+    assert.equal(drum(0.012, 0.137).seconds, 0.012); // one that is too long does not count
+  });
+  it("trusts up to 30 ms without drums", () => {
+    assert.equal(pad(0.012, 0.071).seconds, 0.012);
+    assert.deepEqual(pad(0.071), { seconds: 0.02, sure: false, late: false }); // a quiet, slow pad
+    assert.equal(pad(null).seconds, 0.02);
+    assert.equal(sessionLatency([]).seconds, 0.02);
+  });
+  it("warns about what it does not correct, by track", () => {
+    assert.deepEqual(timingWarnings([]), []);
+    assert.deepEqual(timingWarnings([take(1, 0.012), take(1, 0.021)]), []);
+    const [uneven, ...none] = timingWarnings([take(1, 0.012), take(2, 0.012, 7), take(2, 0.024, 7)]);
+    assert.match(uneven, /^SYNTH 1 may be off the beat/);
+    assert.equal(none.length, 0);
+    assert.match(timingWarnings([take(1, 0.15)]).join(), /more than 100 ms late/);
+    assert.match(timingWarnings([take(2, 0.012)]).join(), /no drum pattern/);
+  });
+});
+
+describe("delay of takes whose first notes are silent", () => {
+  /** A take that reports notes at `times` and is first heard at `heard`, `delay` late. */
+  const take = (times, heard, delay = 0.012, track = 0) => {
+    const onset = heard + delay;
+    return { track, type: 1, latency: onset - times[0], latencies: possibleLatencies(times, onset) };
+  };
+  const spread = (...recordings) => Math.round(latencySpread(recordings));
+  const beat = 60 / 117, eighths = [0, 0.125, 0.25, 0.375];
+
+  it("does not take the gap to a later note for a change", () => {
+    assert.equal(spread(take([0, 2 * beat], 0), take([0, 2 * beat], 0), take([0, 2 * beat], 2 * beat)), 0);
+    assert.equal(spread(take(eighths, 0), take(eighths, 0), take(eighths, 0.125)), 0);
+  });
+  it("still reports a real change", () => {
+    assert.equal(spread(take(eighths, 0), take(eighths, 0), take(eighths, 0, 0.022)), 10);
+    assert.equal(spread(take([0, 2], 0), take([0, 2], 0), take([0, 2], 0, 0.5)), 488);
+  });
+  it("leaves the correction to the first notes", () => {
+    assert.equal(Math.round(sessionLatency([take(eighths, 0, 0.09), take(eighths, 0, 0.09)]).seconds * 1000), 90);
+  });
+  it("counts a chord as one note", () => {
+    assert.equal(possibleLatencies([0, 0.001, 0.003, 0.2], 0.21).length, 2);
+  });
 });
 
 it("a take whose audio arrives sooner still starts on the beat", async () => {

@@ -1,7 +1,7 @@
 // The page: connects the parts and draws the state.
 import { Link, SeqtrakError, TYPE_DRUM, TYPE_NAMES, readProject } from "./seqtrak.js";
 import { MANIFEST, arrange, compare, hasNotes, keyOf, missingFromMidi, ranges, readManifest, samplePlan, takes } from "./planner.js";
-import { AudioIn, finish, latencySpread, recordAll, sampleAll, sessionLatency } from "./recorder.js";
+import { AudioIn, finish, recordAll, sampleAll, sessionLatency, timingWarnings } from "./recorder.js";
 import { exportFiles } from "./export.js";
 import { zip } from "./files.js";
 
@@ -160,10 +160,7 @@ const record = () => run(async (signal) => {
       audio.set(recording.key, { channels: finish(recording, latency.seconds, project.tempo), rate: recording.rate });
     }
     for (const [track, notes] of sampled) samples.set(track, { plan: toSample.find((plan) => plan.track === track), notes });
-    recordWarnings = warnings;
-    if (recordings.length && !latency.sure) recordWarnings.push("There was no drum pattern to measure the audio delay with, so clips may sit slightly early or late.");
-    const spread = latencySpread(recordings);
-    if (spread > 4) recordWarnings.push(`The browser's audio delay changed by ${Math.round(spread)} ms between recordings, so some clips may sit slightly off the beat. Close other programs and record again.`);
+    recordWarnings = [...warnings, ...timingWarnings(recordings)];
     unsaved ||= recordings.length > 0 || sampled.size > 0;
     const { sampleRate, latency: buffer, direct } = input.settings;
     window.lastRecording = { latency, input: { sampleRate, buffer, direct }, takes: recordings.map(({ raw, ...rest }) => rest) };

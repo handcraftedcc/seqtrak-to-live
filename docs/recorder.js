@@ -192,6 +192,7 @@ async function recordOnce(link, input, project, take, signal) {
     ...take, rate, at: Math.round(started), fitted: Boolean(fit), spread: fit?.spread ?? 0, peak: peak(channels),
     // How long after the unit reports a note its sound turns up in the recording.
     latency: onset !== null && notes.length ? (onset - frameAt(notes[0].time)) / rate : null,
+    latencies: onset === null ? [] : possibleLatencies(notes.map((note) => frameAt(note.time) / rate), onset / rate),
     notes: notes.length, zero, arrival, stamped,
   };
   // Keep only the second pass, with room to move it by the latency.
@@ -202,22 +203,79 @@ async function recordOnce(link, input, project, take, signal) {
   return result;
 }
 
-/** Shared by all takes: the delay is the connection's, not the sound's. */
-export function sessionLatency(recordings) {
-  const known = recordings.filter((r) => r.latency !== null && r.latency > -0.02 && r.latency < SPARE - 0.05);
-  const drums = known.filter((r) => [TYPE_DRUM, TYPE_DRUMKIT].includes(r.type)).map((r) => r.latency);
-  if (drums.length) return { seconds: median(drums), sure: true };
-  // Without drums, the sharpest attack is the best evidence.
-  return known.length ? { seconds: Math.min(...known.map((r) => r.latency)), sure: false } : { seconds: 0.02, sure: false };
+const plausible = (latency) => latency !== null && latency > -0.02 && latency < SPARE - 0.05;
+
+/**
+ * The delays a take may have, in seconds: from its first note to its first sound,
+ * then from each later note, as the first ones may have been too quiet to hear.
+ */
+export function possibleLatencies(times, onset) {
+  const found = [];
+  let last = -Infinity;
+  for (const time of times) {
+    if (time - last < 0.02) continue; // the same chord
+    last = time;
+    if (plausible(onset - time)) found.push(onset - time);
+  }
+  return found;
 }
 
-/** Milliseconds by which the delay of the same instrument differs between its takes. It should not. */
-export function latencySpread(recordings) {
-  const byTrack = new Map();
-  for (const { track, latency } of recordings) {
-    if (latency !== null) byTrack.set(track, [...(byTrack.get(track) ?? []), latency]);
+const LATER = 0.005; // seconds a later note must fit better by to be preferred
+
+/** How well a take fits a delay, and which of its possible delays fits best. */
+function bestFit({ latency, latencies = [latency] }, seconds) {
+  let best = null;
+  for (const value of latencies.filter(plausible)) {
+    const cost = Math.abs(value - seconds) + (value === latency ? 0 : LATER);
+    if (!best || cost < best.cost) best = { value, cost };
   }
-  return Math.max(0, ...[...byTrack.values()].map((all) => (Math.max(...all) - Math.min(...all)) * 1000));
+  return best;
+}
+
+const USUAL = 0.02; // seconds of delay to assume without a measurement to trust
+const MOST = 0.1; // the longest delay to correct, measured with drums
+const MOST_UNSURE = 0.03; // and without, as a slow attack can look like a delay
+
+/**
+ * One small correction, shared by all takes: the delay is the connection's, not the
+ * sound's. Anything longer is left alone, for the user to check. `late`: it was longer.
+ */
+export function sessionLatency(recordings) {
+  const known = recordings.filter((r) => plausible(r.latency));
+  const drums = known.filter((r) => [TYPE_DRUM, TYPE_DRUMKIT].includes(r.type)).map((r) => r.latency);
+  if (drums.length) {
+    const short = drums.filter((latency) => latency <= MOST);
+    return short.length ? { seconds: median(short), sure: true, late: false } : { seconds: USUAL, sure: true, late: true };
+  }
+  // Without drums, the sharpest attack is the best evidence.
+  const sharpest = Math.min(...known.map((r) => r.latency));
+  return { seconds: sharpest <= MOST_UNSURE ? sharpest : USUAL, sure: false, late: false };
+}
+
+/**
+ * Milliseconds by which the delay differs between the takes of each track, as a Map.
+ * It should not. This is only for a warning, and never moves a clip.
+ */
+export function latencySpreads(recordings) {
+  const { seconds } = sessionLatency(recordings), byTrack = new Map();
+  for (const recording of recordings) {
+    if (recording.latency === null) continue;
+    const value = bestFit(recording, seconds)?.value ?? recording.latency;
+    byTrack.set(recording.track, [...(byTrack.get(recording.track) ?? []), value]);
+  }
+  return new Map([...byTrack].map(([track, all]) => [track, (Math.max(...all) - Math.min(...all)) * 1000]));
+}
+
+/** What the user should check about the timing of these takes. */
+export function timingWarnings(recordings) {
+  if (!recordings.length) return [];
+  const { sure, late } = sessionLatency(recordings), warnings = [];
+  if (late) warnings.push(`The audio arrived more than ${MOST * 1000} ms late, which is more than this page corrects. All clips may be late by the same amount. Check them in Live, and record again or move them together if needed.`);
+  if (!sure) warnings.push("There was no drum pattern to measure the audio delay with, so clips may sit slightly early or late. Check them in Live, and move them together if needed.");
+  for (const [track, spread] of latencySpreads(recordings)) {
+    if (spread >= 10) warnings.push(`${TRACK_NAMES[track]} may be off the beat in some clips. Check it in Live, and record it again or nudge the clip if needed.`);
+  }
+  return warnings;
 }
 
 export function finish(recording, latency, tempo) {
